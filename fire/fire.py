@@ -1,21 +1,48 @@
 #! /usr/bin/env python3
 
+# Copyright (c) 2025 Blashyrkh
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in
+# all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+# THE SOFTWARE.
+
+# WARNING: the code is somewhat messy. Don't try to fully understand it, and if
+# you do anyway then do it on your own risk.
+
 import random
 
 PC: int = 0
-MEMORY: list[int] = [0]*0x1000000
+MEMORY: list[int] = []
 LABELS: dict[str, int] = {}
 
 def store1(address: int, value: int):
     assert 0<=value<0x100
     assert 0<=address<0x1000000
     global MEMORY
+    while address>=len(MEMORY):
+        MEMORY.append(0)
     MEMORY[address] = value
 
 def store2(address: int, value: int):
     assert 0<=value<0x10000
     assert 0<=address<0x1000000-1
     global MEMORY
+    while address+1>=len(MEMORY):
+        MEMORY.append(0)
     MEMORY[address] = value>>8
     MEMORY[address+1] = value&0xFF
 
@@ -23,6 +50,8 @@ def store3(address: int, value: int):
     assert 0<=value<0x1000000
     assert 0<=address<0x1000000-2
     global MEMORY
+    while address+2>=len(MEMORY):
+        MEMORY.append(0)
     MEMORY[address] = value>>16
     MEMORY[address+1] = (value>>8)&0xFF
     MEMORY[address+2] = value&0xFF
@@ -89,25 +118,26 @@ def save(filename: str):
 def program(pass_no: int):
     # Memory map:
     #
-    # 0000xx: |HDR|VB|CHK|.......|  BT|
-    # 0001xx: |    SHADER     |..|  BT|
-    # 0002xx: |     RELOC     |....|BT|
-    # 0003xx: |PLT|...............|AVG|
-    # 0004xx: |         DECTBL        |
-    # 0005xx: |         PERMUT        |
-    # 0006xx: |HLT|     RNDMAP        |     ____ initialized data ends here
-    # 0007xx: |         ISZERO        |
-    # 00FFxx: |         AUDIO         |
-    # 01xxxx: |         SUBTBL        |
-    # 02xxxx: |         VIDEO0        |
-    # 03xxxx: |         VIDEO1        |
-    # YYXXxx: |SHADER INSTANCE|       |
+    # 0000xx: |HDR|VB|HLT|CHK|......|   BT|
+    # 0001xx: |    SHADER     |.....|   BT|
+    # 0002xx: |     RELOC     |........|BT|
+    # 0003xx: |PLT|...................|AVG|
+    # 0004xx: |           DECTBL          |
+    # 0005xx: |           PERMUT          |
+    # 0006xx: |           RNDMAP          |     ____ initialized data ends here
+    # 0007xx: |           ISZERO          |
+    # 00FFxx: |           AUDIO           |
+    # 01xxxx: |           SUBTBL          |
+    # 02xxxx: |           VIDEO0          |
+    # 03xxxx: |           VIDEO1          |
+    # YYXXxx: |SHADER INSTANCE|           |
     #
     # Legend:
-    # ...    - space for code allocation
+    # ...    - space for code allocation.
     # HDR    - 8 bytes header (special mapped registers)
-    # VB     - current offscreen video bank (03 or 04). Opposite to the visible one. Used by the shader. It's essential
+    # VB     - current offscreen video bank (02 or 03). Opposite to the visible one. Used by the shader. It's essential
     #          to use double-buffered drawing because we can't produce the entire picture in a single frame span.
+    # HLT    - hlt instruction.
     # CHK    - checkpoints (and entrypoint). All checkpoints are in page 0000, so it's possible to set a checkpoint by
     #          changing single byte at address 0x000004
     # BT     - branching table. Each entry is the first instruction (with explicit following jump) of particular branch
@@ -116,11 +146,18 @@ def program(pass_no: int):
     # SHADER - template program that processes single pixel. It's duplicated for each pixel and "relocated" - X and Y
     #          are used to modify some bytes of the shader. Instances of the shader are chained together.
     # RELOC  - relocation table. Each byte of RELOC corresponds to a byte of the SHADER. 0 means "no relocation needed",
-    #          1 means "relocate by X", 2 means "relocate by Y". "Relocate" means "replace original value with X/Y minus
+    #          1 means "relocate by X", 2 means "relocate by Y". "Relocate" means "replace original value with X|Y minus
     #          value".
-    # HLT    - hlt instruction, used for frame synchronization. It's essential to start it at page start, it simplifies
-    #          setting jumps to HLT. Code of HLT instruction (8 zero bytes and 1 byte with value 7) are the part of RNDMAP.
-    # 
+    # PLT    - palette. Mapping from index 0..14 to color (from black to white through red and yellow).
+    # AVG    - averaging table. Maps 0xFF-sum(four pixels) back to 0..14 range.
+    # DECTBL - decrement table, also used as compile-time contant table (if we need to write immediate value somewhere).
+    # PERMUT - permutation used for PRNG
+    # RNDMAP - mapping from random value [0..255] to color index, 0 has special meaning "do not change"
+    # ISZERO - runtime-initialized table. All values are zeroes except the first one which is set to 1.
+    # AUDIO  - we don't produce sound (maybe in next version)
+    # SUBTBL - subtraction table which is generated in runtime using DECTBL and two nested loops
+    # VIDEO0 - two banks of video memory. We can't build the whole picture in a single 65536-instructions frame, and we
+    # VIDEO1   don't want to display unpleasant effects. So we draw fire on offscreen plane, and then switch planes.
 
     # Fire area
     X_MIN = 10
@@ -131,6 +168,7 @@ def program(pass_no: int):
     SHADER_INST0 = (Y_MIN+0*ROWS_PER_FRAME)*65536+X_MIN*256+0
     SHADER_INST1 = (Y_MIN+1*ROWS_PER_FRAME)*65536+X_MIN*256+0
 
+    # My signature in the first two bytes. Doesn't affect anything because it's rewritten with keyboard state.
     org(0x000000)
     db(0x52)
     db(0x53)
@@ -142,6 +180,9 @@ def program(pass_no: int):
     org(8)
     setlabel("VB")
     db(0x03)
+
+    setlabel("HLT")
+    hlt()
 
     org(0x000100)
     setlabel("SHADER")
@@ -178,7 +219,7 @@ def program(pass_no: int):
     # Cells [199, 255] contain averaging table: mapping of 255 minus sum of 4 cells to one cell,
     # back to range [0, 14].
     # Averaging introduces fading of darker shades.
-    # Cells [0, 147] and [220, 255] are available for code allocation
+    # Cell range [15, 198] is available for code allocation
     org(0x000300)
     setlabel("PALETTE")
     setlabel("AVG")
@@ -201,12 +242,13 @@ def program(pass_no: int):
     for v in palette:
         db(v)
 
-    # Decrement table
+    # Decrement table. Used for simple countdown loops and to fill subtraction table
     org(0x000400)
     setlabel("DECTBL")
     for i in range(256):
         db((i+255)&0xFF)
-    # Random permutation for PRNG
+
+    # Random permutation for PRNG. Not perfect but good enough.
     org(0x000500)
     setlabel("PERMUT")
     r = random.Random(13505)
@@ -215,16 +257,17 @@ def program(pass_no: int):
     for v in permut:
         db(v)
 
-    # Map from random number to palette index or zero (which means "no change")
+    # Map from random number to palette index or zero (which means "no change"). "No change" case makes fire
+    # less chaotic
     org(0x000600)
     setlabel("RNDMAP")
-    rndmap = [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x07, 0x00, 0x07, 0x07, 0x07, 0x07, 0x07, 0x07, 0x07,
-              0x08, 0x08, 0x08, 0x08, 0x08, 0x08, 0x08, 0x08, 0x09, 0x09, 0x09, 0x09, 0x09, 0x09, 0x09, 0x09,
-              0x0A, 0x0A, 0x0A, 0x0A, 0x0A, 0x0A, 0x0A, 0x0A, 0x0B, 0x0B, 0x0B, 0x0B, 0x0B, 0x0B, 0x0B, 0x0B,
-              0x0C, 0x0C, 0x0C, 0x0C, 0x0C, 0x0C, 0x0C, 0x0C, 0x0D, 0x0D, 0x0D, 0x0D, 0x0D, 0x0D, 0x0D, 0x0D,
-              0x0E, 0x0E, 0x0E, 0x0E, 0x0E, 0x0E, 0x0E, 0x0E, 0x06, 0x06, 0x06, 0x06, 0x06, 0x06, 0x06, 0x06,
-              0x05, 0x05, 0x05, 0x05, 0x05, 0x05, 0x05, 0x05, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04,
-              0x03, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    rndmap = [0x03, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04,
+              0x05, 0x05, 0x05, 0x05, 0x05, 0x05, 0x05, 0x05, 0x06, 0x06, 0x06, 0x06, 0x06, 0x06, 0x06, 0x06,
+              0x07, 0x07, 0x07, 0x07, 0x07, 0x07, 0x07, 0x07, 0x08, 0x08, 0x08, 0x08, 0x08, 0x08, 0x08, 0x08,
+              0x09, 0x09, 0x09, 0x09, 0x09, 0x09, 0x09, 0x09, 0x0A, 0x0A, 0x0A, 0x0A, 0x0A, 0x0A, 0x0A, 0x0A,
+              0x0B, 0x0B, 0x0B, 0x0B, 0x0B, 0x0B, 0x0B, 0x0B, 0x0C, 0x0C, 0x0C, 0x0C, 0x0C, 0x0C, 0x0C, 0x0C,
+              0x0D, 0x0D, 0x0D, 0x0D, 0x0D, 0x0D, 0x0D, 0x0D, 0x0E, 0x0E, 0x0E, 0x0E, 0x0E, 0x0E, 0x0E, 0x0E,
+              0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
               0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
               0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
               0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
@@ -237,10 +280,13 @@ def program(pass_no: int):
     for v in rndmap:
         db(v)
 
-    # IsZero table (with only one non-zero value which is written during startup)
+    # IsZero table (with only one "1" value which is written during startup). It's used to implement branching:
+    # copy value from this table to PC+7, and you should jump either to xx00xx or to xx01xx depending on the
+    # value being tested.
     org(0x000700)
     setlabel("ISZERO")
 
+    # I use decrement table as constant table too (it's known at compile time where each constant resides).
     def constant(N):
         assert 0<=N<256
         return getlabel("DECTBL")+(N+1)%256
@@ -259,14 +305,24 @@ def program(pass_no: int):
     # - 000?C1 - random fill no-change flag
     # - 000?B8 - random fill loop
 
-    setlabel("X", 0x0000F7+4)
-    setlabel("Y", 0x0000F7+3)
-    org(0x0000F7); movj(getlabel("TMP"), Y_MIN*65536+X_MIN*256, getlabel("L7"))
-    org(0x0001F7); movj(getlabel("X"), getlabel("L6")+9+1, getlabel("L6"))
-    org(0x0002F7); movj(getlabel("Y"), getlabel("L6")+9+1, getlabel("L6"))
+    org(0x0000F7)
+    setlabel("X", PC+4)
+    setlabel("Y", PC+3)
+    movj(getlabel("TMP"), Y_MIN*65536+X_MIN*256, getlabel("L7"))            # 0000F7
+    org(0x0001F7)
+    movj(getlabel("X"), getlabel("L6")+9+1, getlabel("L6"))                 # 0001F7
+    org(0x0002F7)
+    movj(getlabel("Y"), getlabel("L6")+9+1, getlabel("L6"))                 # 0002F7
 
-    org(0x0000EE); movj(constant(0), 0x01FFFF,           getlabel("L1"))    # 0000EE
-    org(0x0001EE); jump(                                 getlabel("L2"))    # 0001EE
+    org(0x0000EE)
+    setlabel("A", PC+5)
+    setlabel("B", PC+4)
+    setlabel("B-A", PC+2)
+    movj(constant(0), 0x01FFFF, getlabel("L1"))                             # 0000EE
+
+    org(0x0001EE)
+    jump(getlabel("L2"))                                                    # 0001EE
+
     org(0x0000E5); jump(                                 0x0000EE)          # 0000E5
     org(0x0001E5); movj(constant(getlabel("CHK1")), 4,   getlabel("HLT"))   # 0001E5
     org(0x0000DC); movj(getlabel("K"), getlabel("L4")+2, getlabel("L4"))    # 0000DC
@@ -282,43 +338,41 @@ def program(pass_no: int):
     org(0x0000B8); jump(getlabel("L12"))
     org(0x0001B8); movj(getlabel("VB"), getlabel("TMP"), getlabel("L15"))
 
-    org(0x000009)
+    org(0x000012)
 
     # Now the program starts
 
     setlabel("ENTRY")
-    movj(constant(1), getlabel("ISZERO"), 0x0000EE)                     # 000009
+    movj(constant(1), getlabel("ISZERO"), 0x0000EE)                     # 000012
 
     setlabel("CHK1")
-    movj(constant(SHADER_SIZE), getlabel("K"), getlabel("L3"))          # 000012
+    movj(constant(SHADER_SIZE), getlabel("K"), getlabel("L3"))          # 00001B
 
     setlabel("CHK2")
-    movj(constant(getlabel("CHK3")), 0x000004, SHADER_INST0)            # 00001B
+    movj(constant(getlabel("CHK3")), 0x000004, SHADER_INST0)            # 000024
 
     setlabel("CHK3")
-    movj(constant(getlabel("CHK2")), 0x000004, SHADER_INST1)            # 000024
+    movj(constant(getlabel("CHK2")), 0x000004, SHADER_INST1)            # 00002D
 
-    nop()
-
-    # Fill subtraction table in bank01. 0x01YYXX should contain (YY-XX) mod 256.
+    # Fill subtraction table in bank01. 0x[01][B][A] should contain (B-A) mod 256.
     # The first instruction of loop body is at 0x0000EE
 
     setlabel("L1")
-    mov(0x0000EE+2, PC+9+2)                                             # 000036
-    mov(getlabel("DECTBL"), 0x0000EE+2)                                 # 00003F
-    mov(0x0000EE+4, PC+9+2)                                             # 000048
-    mov(getlabel("DECTBL"), 0x0000EE+4)                                 # 000051
+    mov(getlabel("B-A"), PC+9+2)                                        # 000036
+    mov(getlabel("DECTBL"), getlabel("B-A"))                            # 00003F
+    mov(getlabel("B"), PC+9+2)                                          # 000048
+    mov(getlabel("DECTBL"), getlabel("B"))                              # 000051
     mov(PC-9+2, PC+9+2)                                                 # 00005A
     movj(getlabel("ISZERO"), PC+7, 0x0000EE)                            # 000063
 
     setlabel("L2")
-    mov(getlabel("L1")+9+2, 0x0000EE+2)                                 # 00006C
-    mov(0x0000EE+5, PC+9+2)                                             # 000074
-    mov(getlabel("DECTBL"), 0x0000EE+5)                                 # 00007E
+    mov(getlabel("L1")+9+2, getlabel("B-A"))                            # 00006C
+    mov(getlabel("A"), PC+9+2)                                          # 000075
+    mov(getlabel("DECTBL"), getlabel("A"))                              # 00007E
     mov(PC-9+2, PC+9+2)                                                 # 000087
     movj(getlabel("ISZERO"), PC+7, 0x0000E5)                            # 000090
 
-    # Copy SHADER 
+    # Copy SHADER and relocate it (fix addresses)
 
     setlabel("L3")
     setlabel("K", PC+2)
@@ -362,46 +416,47 @@ def program(pass_no: int):
     movj(getlabel("ISZERO"), PC+7, 0x0000CA)                            # 0002A2
 
     setlabel("L11")
-    mov(constant(6), (Y_MIN+ROWS_PER_FRAME-1)*65536+X_MAX*256+0x5A+7)   # 0002AB
-    mov(constant(0x00), Y_MAX*65536+X_MAX*256+0x5A+6)                   # 0002C6
-    mov(constant(0x03), Y_MAX*65536+X_MAX*256+0x5A+7)                   # 0002CE
-    mov(constant(0x0F), Y_MAX*65536+X_MAX*256+0x5A+8)                   # 0002D8
-    movj(constant(getlabel("CHK3")), 0x000004, getlabel("HLT"))         # 0002E1
+    mov(constant(0), (Y_MIN+ROWS_PER_FRAME-1)*65536+X_MAX*256+0x5A+7)   # 0002AB
+    mov(constant(0x09), (Y_MIN+ROWS_PER_FRAME-1)*65536+X_MAX*256+0x5A+8)# 0002C6
+    mov(constant(0x00), Y_MAX*65536+X_MAX*256+0x5A+6)                   # 0002CD
+    mov(constant(0x03), Y_MAX*65536+X_MAX*256+0x5A+7)                   # 0002D8
+    mov(constant(0x0F), Y_MAX*65536+X_MAX*256+0x5A+8)                   # 0002E1
+    movj(constant(getlabel("CHK3")), 0x000004, getlabel("HLT"))         # 0002EA
 
     org(0x00030F)
     mov(constant(X_MIN), getlabel("XX"))                                # 00030F
 
     setlabel("L12")
     setlabel("PRNG[2]", PC+2)
-    mov(getlabel("PERMUT"), PC+9+1)                                     # 000609
+    mov(getlabel("PERMUT"), PC+9+1)                                     # 000318
     setlabel("PRNG[3]", PC+2)
-    mov(0x010000, getlabel("R"))                                        # 000612
-    mov(getlabel("PRNG[2]"), getlabel("PRNG[3]"))                       # 00061B
+    mov(0x010000, getlabel("R"))                                        # 000321
+    mov(getlabel("PRNG[2]"), getlabel("PRNG[3]"))                       # 00032A
     setlabel("PRNG[1]", PC+1)
-    mov(0x010000, getlabel("PRNG[2]"))                                  # 000624
+    mov(0x010000, getlabel("PRNG[2]"))                                  # 000333
     setlabel("PRNG[0]", PC+1)
-    mov(0x010000, getlabel("PRNG[1]"))                                  # 00062D
-    mov(getlabel("R"), getlabel("PRNG[0]"))                             # 000636
+    mov(0x010000, getlabel("PRNG[1]"))                                  # 00033C
+    mov(getlabel("R"), getlabel("PRNG[0]"))                             # 000345
     setlabel("R", PC+2)
-    mov(getlabel("RNDMAP"), getlabel("RI"))                             # 00063E
+    mov(getlabel("RNDMAP"), getlabel("RI"))                             # 00034E
     setlabel("RI", PC+2)
-    movj(getlabel("ISZERO"), PC+7, 0x0000C1)                            # 000648
+    movj(getlabel("ISZERO"), PC+7, 0x0000C1)                            # 000357
 
     setlabel("L13")
 
-    mov(getlabel("RI"), Y_MAX*65536+2)                                  # 000651
-    mov(getlabel("XX"), PC+9+4)                                         # 00065A
-    movj(getlabel("RI"), (Y_MAX+1)*65536+2, 0x0001C1)                   # 000663
+    mov(getlabel("RI"), Y_MAX*65536+2)                                  # 000360
+    mov(getlabel("XX"), PC+9+4)                                         # 000369
+    movj(getlabel("RI"), (Y_MAX+1)*65536+2, 0x0001C1)                   # 000372
 
     setlabel("L14")
 
-    mov(getlabel("XX"), PC+9+1)                                         # 00066C
-    mov(0x010000+(X_MAX+1), PC+9+2)                                     # 000675
-    movj(getlabel("ISZERO"), PC+7, 0x0000B8)                            # 00067E
+    mov(getlabel("XX"), PC+9+1)                                         # 00037B
+    mov(0x010000+(X_MAX+1), PC+9+2)                                     # 000384
+    movj(getlabel("ISZERO"), PC+7, 0x0000B8)                            # 00038D
 
     setlabel("L15")
-    mov(0x000005, getlabel("VB"))                                       # 000687
-    movj(getlabel("TMP"), 0x000005, getlabel("HLT"))                    # 090690
+    mov(0x000005, getlabel("VB"))                                       # 000396
+    movj(getlabel("TMP"), 0x000005, getlabel("HLT"))                    # 00039F
 
 
 if __name__=="__main__":
