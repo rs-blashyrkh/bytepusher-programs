@@ -125,12 +125,11 @@ def program(pass_no: int):
     # Fire area
     X_MIN = 10
     X_MAX = 245
-    Y_MIN = 205
+    Y_MIN = 207
     Y_MAX = 254
-    ROWS_PER_FRAME = 22 # TODO: calculate from SHADER_SIZE, X_MAX and X_MIN
+    ROWS_PER_FRAME = 25 # TODO: calculate from SHADER_SIZE, X_MAX and X_MIN
     SHADER_INST0 = (Y_MIN+0*ROWS_PER_FRAME)*65536+X_MIN*256+0
     SHADER_INST1 = (Y_MIN+1*ROWS_PER_FRAME)*65536+X_MIN*256+0
-    SHADER_INST2 = (Y_MIN+2*ROWS_PER_FRAME)*65536+X_MIN*256+0
 
     org(0x000000)
     db(0x52)
@@ -297,10 +296,9 @@ def program(pass_no: int):
     movj(constant(getlabel("CHK3")), 0x000004, SHADER_INST0)            # 00001B
 
     setlabel("CHK3")
-    movj(constant(getlabel("CHK4")), 0x000004, SHADER_INST1)            # 000024
+    movj(constant(getlabel("CHK2")), 0x000004, SHADER_INST1)            # 000024
 
-    setlabel("CHK4")
-    movj(constant(getlabel("CHK2")), 0x000004, SHADER_INST2)            # 00002D
+    nop()
 
     # Fill subtraction table in bank01. 0x01YYXX should contain (YY-XX) mod 256.
     # The first instruction of loop body is at 0x0000EE
@@ -365,12 +363,10 @@ def program(pass_no: int):
 
     setlabel("L11")
     mov(constant(6), (Y_MIN+ROWS_PER_FRAME-1)*65536+X_MAX*256+0x5A+7)   # 0002AB
-    mov(constant(0), (Y_MIN+2*ROWS_PER_FRAME-1)*65536+X_MAX*256+0x5A+6) # 0002B4
-    mov(constant(6), (Y_MIN+2*ROWS_PER_FRAME-1)*65536+X_MAX*256+0x5A+7) # 0002BD
     mov(constant(0x00), Y_MAX*65536+X_MAX*256+0x5A+6)                   # 0002C6
     mov(constant(0x03), Y_MAX*65536+X_MAX*256+0x5A+7)                   # 0002CE
     mov(constant(0x0F), Y_MAX*65536+X_MAX*256+0x5A+8)                   # 0002D8
-    movj(constant(getlabel("CHK4")), 0x000004, getlabel("HLT"))         # 0002E1
+    movj(constant(getlabel("CHK3")), 0x000004, getlabel("HLT"))         # 0002E1
 
     org(0x00030F)
     mov(constant(X_MIN), getlabel("XX"))                                # 00030F
