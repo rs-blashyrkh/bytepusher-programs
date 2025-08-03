@@ -23,8 +23,6 @@
 # WARNING: the code is somewhat messy. Don't try to fully understand it, and if
 # you do anyway then do it on your own risk.
 
-import random
-
 PC: int = 0
 MEMORY: list[int] = []
 LABELS: dict[str, int] = {}
@@ -123,9 +121,8 @@ def program(pass_no: int):
     # 0002xx: |     RELOC     |........|BT|
     # 0003xx: |PLT|...................|AVG|
     # 0004xx: |           DECTBL          |
-    # 0005xx: |           PERMUT          |
-    # 0006xx: |           RNDMAP          |     ____ initialized data ends here
-    # 0007xx: |           ISZERO          |
+    # 0005xx: |           RNDMAP          |     ____ initialized data ends here
+    # 0006xx: |           ISZERO          |
     # 00FFxx: |           AUDIO           |
     # 01xxxx: |           SUBTBL          |
     # 02xxxx: |           VIDEO0          |
@@ -151,7 +148,6 @@ def program(pass_no: int):
     # PLT    - palette. Mapping from index 0..14 to color (from black to white through red and yellow).
     # AVG    - averaging table. Maps 0xFF-sum(four pixels) back to 0..14 range.
     # DECTBL - decrement table, also used as compile-time contant table (if we need to write immediate value somewhere).
-    # PERMUT - permutation used for PRNG
     # RNDMAP - mapping from random value [0..255] to color index, 0 has special meaning "do not change"
     # ISZERO - runtime-initialized table. All values are zeroes except the first one which is set to 1.
     # AUDIO  - we don't produce sound (maybe in next version)
@@ -248,18 +244,9 @@ def program(pass_no: int):
     for i in range(256):
         db((i+255)&0xFF)
 
-    # Random permutation for PRNG. Not perfect but good enough.
-    org(0x000500)
-    setlabel("PERMUT")
-    r = random.Random(13505)
-    permut = list(range(256))
-    r.shuffle(permut)
-    for v in permut:
-        db(v)
-
     # Map from random number to palette index or zero (which means "no change"). "No change" case makes fire
     # less chaotic
-    org(0x000600)
+    org(0x000500)
     setlabel("RNDMAP")
     rndmap = [0x03, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04,
               0x05, 0x05, 0x05, 0x05, 0x05, 0x05, 0x05, 0x05, 0x06, 0x06, 0x06, 0x06, 0x06, 0x06, 0x06, 0x06,
@@ -283,7 +270,7 @@ def program(pass_no: int):
     # IsZero table (with only one "1" value which is written during startup). It's used to implement branching:
     # copy value from this table to PC+7, and you should jump either to xx00xx or to xx01xx depending on the
     # value being tested.
-    org(0x000700)
+    org(0x000600)
     setlabel("ISZERO")
 
     # I use decrement table as constant table too (it's known at compile time where each constant resides).
@@ -427,36 +414,37 @@ def program(pass_no: int):
     mov(constant(X_MIN), getlabel("XX"))                                # 00030F
 
     setlabel("L12")
-    setlabel("PRNG[2]", PC+2)
-    mov(getlabel("PERMUT"), PC+9+1)                                     # 000318
+    setlabel("PRNG[2]", PC+1)
     setlabel("PRNG[3]", PC+2)
-    mov(0x010000, getlabel("R"))                                        # 000321
+    mov(0x011C91, getlabel("R"))                                        # 000321
     mov(getlabel("PRNG[2]"), getlabel("PRNG[3]"))                       # 00032A
+    mov(getlabel("R"), PC+9+2)                                          # 000333
+    mov(getlabel("ISZERO"), PC+9+2)                                     # 00033C
     setlabel("PRNG[1]", PC+1)
-    mov(0x010000, getlabel("PRNG[2]"))                                  # 000333
+    mov(0x01BC00, getlabel("PRNG[2]"))                                  # 000345
     setlabel("PRNG[0]", PC+1)
-    mov(0x010000, getlabel("PRNG[1]"))                                  # 00033C
-    mov(getlabel("R"), getlabel("PRNG[0]"))                             # 000345
+    mov(0x01E700, getlabel("PRNG[1]"))                                  # 00034E
+    mov(getlabel("R"), getlabel("PRNG[0]"))                             # 000357
     setlabel("R", PC+2)
-    mov(getlabel("RNDMAP"), getlabel("RI"))                             # 00034E
+    mov(getlabel("RNDMAP"), getlabel("RI"))                             # 000360
     setlabel("RI", PC+2)
-    movj(getlabel("ISZERO"), PC+7, 0x0000C1)                            # 000357
+    movj(getlabel("ISZERO"), PC+7, 0x0000C1)                            # 000369
 
     setlabel("L13")
 
-    mov(getlabel("RI"), Y_MAX*65536+2)                                  # 000360
-    mov(getlabel("XX"), PC+9+4)                                         # 000369
-    movj(getlabel("RI"), (Y_MAX+1)*65536+2, 0x0001C1)                   # 000372
+    mov(getlabel("RI"), Y_MAX*65536+2)                                  # 000372
+    mov(getlabel("XX"), PC+9+4)                                         # 00037B
+    movj(getlabel("RI"), (Y_MAX+1)*65536+2, 0x0001C1)                   # 000384
 
     setlabel("L14")
 
-    mov(getlabel("XX"), PC+9+1)                                         # 00037B
-    mov(0x010000+(X_MAX+1), PC+9+2)                                     # 000384
-    movj(getlabel("ISZERO"), PC+7, 0x0000B8)                            # 00038D
+    mov(getlabel("XX"), PC+9+1)                                         # 00038D
+    mov(0x010000+(X_MAX+1), PC+9+2)                                     # 000396
+    movj(getlabel("ISZERO"), PC+7, 0x0000B8)                            # 00039F
 
     setlabel("L15")
-    mov(0x000005, getlabel("VB"))                                       # 000396
-    movj(getlabel("TMP"), 0x000005, getlabel("HLT"))                    # 00039F
+    mov(0x000005, getlabel("VB"))                                       # 0003A8
+    movj(getlabel("TMP"), 0x000005, getlabel("HLT"))                    # 0003B1
 
 
 if __name__=="__main__":
