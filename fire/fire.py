@@ -95,9 +95,8 @@ def program(pass_no: int):
     # 0003xx: |PLT|...............|AVG|
     # 0004xx: |         DECTBL        |
     # 0005xx: |         PERMUT        |
-    # 0006xx: |.......................|
-    # 0007xx: |HLT|     RNDMAP        |     ____ initialized data ends here
-    # 0008xx: |         ISZERO        |
+    # 0006xx: |HLT|     RNDMAP        |     ____ initialized data ends here
+    # 0007xx: |         ISZERO        |
     # 00FFxx: |         AUDIO         |
     # 01xxxx: |         SUBTBL        |
     # 02xxxx: |         VIDEO0        |
@@ -162,7 +161,7 @@ def program(pass_no: int):
 
     org(0x000200)
     setlabel("RELOC")
-    reloc = [0, 0, 0, 2, 1, 0, 2 ,1, 0,
+    reloc = [0, 0, 0, 2, 1, 0, 2, 1, 0,
              2, 1, 0, 2, 1, 0, 2, 1, 0,
              0, 0, 0, 2, 1, 0, 2, 1, 0,
              2, 1, 0, 2, 1, 0, 2, 1, 0,
@@ -218,7 +217,7 @@ def program(pass_no: int):
         db(v)
 
     # Map from random number to palette index or zero (which means "no change")
-    org(0x000700)
+    org(0x000600)
     setlabel("RNDMAP")
     rndmap = [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x07, 0x00, 0x07, 0x07, 0x07, 0x07, 0x07, 0x07, 0x07,
               0x08, 0x08, 0x08, 0x08, 0x08, 0x08, 0x08, 0x08, 0x09, 0x09, 0x09, 0x09, 0x09, 0x09, 0x09, 0x09,
@@ -240,7 +239,7 @@ def program(pass_no: int):
         db(v)
 
     # IsZero table (with only one non-zero value which is written during startup)
-    org(0x000800)
+    org(0x000700)
     setlabel("ISZERO")
 
     def constant(N):
@@ -334,47 +333,47 @@ def program(pass_no: int):
 
     org(0x000100+SHADER_SIZE)
     setlabel("L5")
-    mov(getlabel("K-1"), 0x0000F7+5)                                    # 00016C
-    mov(getlabel("K-1"), PC+9+2)                                        # 000175
-    movj(getlabel("RELOC"), PC+7, 0x0000F7)                             # 00017E
+    mov(getlabel("K-1"), 0x0000F7+5)                                    # 000163
+    mov(getlabel("K-1"), PC+9+2)                                        # 00016C
+    movj(getlabel("RELOC"), PC+7, 0x0000F7)                             # 000175
 
     setlabel("L6")
-    mov(getlabel("TMP"), getlabel("L6")+9+2)                            # 000187
-    movj(0x010000, getlabel("TMP"), 0x0000F7)                           # 000190
+    mov(getlabel("TMP"), getlabel("L6")+9+2)                            # 00017E
+    movj(0x010000, getlabel("TMP"), 0x0000F7)                           # 000187
 
     setlabel("L7")
-    movj(getlabel("K-1"), getlabel("K"), getlabel("L3"))                # 000199
+    movj(getlabel("K-1"), getlabel("K"), getlabel("L3"))                # 000190
 
     setlabel("L8")
-    mov(0x0100FF, getlabel("X+1"))                                      # 0001A2
+    mov(0x0100FF, getlabel("X+1"))                                      # 000199
     setlabel("X+1", PC+1)
-    movj(0x010000+(X_MAX+1), getlabel("L9")+2, getlabel("L9"))          # 0001AB
+    mov(0x010000+(X_MAX+1), PC+9+2)                                     # 0001A2
+    movj(getlabel("ISZERO"), PC+7, 0x0000D3)                            # 0001AB
 
     org(0x000200+SHADER_SIZE)
-    setlabel("L9")
-    movj(getlabel("ISZERO"), PC+7, 0x0000D3)                            # 00026C
 
     setlabel("L10")
-    mov(0x0100FF, getlabel("Y+1"))                                      # 000275
-    mov(getlabel("Y"), PC+18+3)                                         # 00027E
-    mov(getlabel("Y"), PC+18+3)                                         # 000287
-    mov(getlabel("Y+1"), 0*65536+X_MAX*256+0x5A+6)                      # 000290
-    mov(constant(X_MIN), 0*65536+X_MAX*256+0x5A+7)                      # 000299
-    mov(constant(X_MIN), getlabel("X"))                                 # 0002A2
+    mov(0x0100FF, getlabel("Y+1"))                                      # 000263
+    mov(getlabel("Y"), PC+18+3)                                         # 00026C
+    mov(getlabel("Y"), PC+18+3)                                         # 000275
+    mov(getlabel("Y+1"), 0*65536+X_MAX*256+0x5A+6)                      # 00027E
+    mov(constant(X_MIN), 0*65536+X_MAX*256+0x5A+7)                      # 000287
+    mov(constant(X_MIN), getlabel("X"))                                 # 000290
     setlabel("Y+1", PC+1)
-    mov(0x010000+(Y_MAX+1), PC+9+2)                                     # 0002AB
-    movj(getlabel("ISZERO"), PC+7, 0x0000CA)                            # 0002B4
+    mov(0x010000+(Y_MAX+1), PC+9+2)                                     # 000299
+    movj(getlabel("ISZERO"), PC+7, 0x0000CA)                            # 0002A2
 
     setlabel("L11")
-    mov(constant(7), (Y_MIN+ROWS_PER_FRAME-1)*65536+X_MAX*256+0x5A+7)   # 0002BD
-    mov(constant(0), (Y_MIN+2*ROWS_PER_FRAME-1)*65536+X_MAX*256+0x5A+6) # 0002C6
-    mov(constant(7), (Y_MIN+2*ROWS_PER_FRAME-1)*65536+X_MAX*256+0x5A+7) # 0002CF
-    mov(constant(0), Y_MAX*65536+X_MAX*256+0x5A+6)                      # 0002D8
-    mov(constant(6), Y_MAX*65536+X_MAX*256+0x5A+7)                      # 0002E1
-    movj(constant(getlabel("CHK4")), 0x000004, getlabel("HLT"))         # 0002EA
+    mov(constant(6), (Y_MIN+ROWS_PER_FRAME-1)*65536+X_MAX*256+0x5A+7)   # 0002AB
+    mov(constant(0), (Y_MIN+2*ROWS_PER_FRAME-1)*65536+X_MAX*256+0x5A+6) # 0002B4
+    mov(constant(6), (Y_MIN+2*ROWS_PER_FRAME-1)*65536+X_MAX*256+0x5A+7) # 0002BD
+    mov(constant(0x00), Y_MAX*65536+X_MAX*256+0x5A+6)                   # 0002C6
+    mov(constant(0x03), Y_MAX*65536+X_MAX*256+0x5A+7)                   # 0002CE
+    mov(constant(0x0F), Y_MAX*65536+X_MAX*256+0x5A+8)                   # 0002D8
+    movj(constant(getlabel("CHK4")), 0x000004, getlabel("HLT"))         # 0002E1
 
-    org(0x000600)
-    mov(constant(X_MIN), getlabel("XX"))                                # 000600
+    org(0x00030F)
+    mov(constant(X_MIN), getlabel("XX"))                                # 00030F
 
     setlabel("L12")
     setlabel("PRNG[2]", PC+2)
